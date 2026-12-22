@@ -1,0 +1,23 @@
+name: Unpack source
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/unpack.yml']
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -e
+          echo "31fd999e5bcb16b4bce9704c5ad368f1c1102f4c8ebd11bc070a696562408a4c  source-temp.zip" | sha256sum -c
+          unzip -q source-temp.zip
+          git rm -q source-temp.zip CoreProtect-25.2.jar
+          git add src
+          test "$(git ls-files -s src | awk '{print $2" "$4}' | LC_ALL=C sort | sha256sum | cut -d' ' -f1)" = "e56872ea69d9fa499e4c887fa93d5c4fe2927be42d76acdfbb40056d85c72df6"
+          git config user.name "$GITHUB_ACTOR"
+          git config user.email "${GITHUB_ACTOR_ID}+${GITHUB_ACTOR}@users.noreply.github.com"
+          git commit -q -m "Replace the jar with the Java source"
+          git push
