@@ -6,7 +6,7 @@ See who placed or broke a block, and undo griefing.
 
 ## Install
 
-1. Download [CoreProtect-25.2.jar](https://github.com/gosho569/Core-Protect-25.2/releases/download/v25.2/CoreProtect-25.2.jar).
+1. Download [CoreProtect-25.2.jar](https://github.com/gosho569/CoreProtect-Minecraft-Java/releases/download/v25.2/CoreProtect-25.2.jar).
 2. Put it in your server's `plugins` folder.
 3. Restart the server.
 
