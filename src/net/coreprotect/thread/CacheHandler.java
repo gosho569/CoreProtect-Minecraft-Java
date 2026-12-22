@@ -1,0 +1,375 @@
+package net.coreprotect.thread;
+
+import java.util.Iterator;
+import java.util.Map;
+import java.util.UUID;
+import java.util.Map.Entry;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import net.coreprotect.command.CommandThrottle;
+import net.coreprotect.config.ConfigHandler;
+import net.coreprotect.listener.block.BlockExplodeListener;
+import net.coreprotect.listener.block.BlockFadeListener;
+import net.coreprotect.listener.player.PlayerDropItemListener;
+import net.coreprotect.listener.player.PlayerInteractListener;
+import net.coreprotect.utility.ErrorReporter;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.World;
+
+public class CacheHandler implements Runnable {
+    private static final long HOPPER_CACHE_TTL_MILLIS = 60000L;
+    private static final long THROTTLE_CACHE_TTL_MILLIS = 60000L;
+    public static Map<String, Object[]> lookupCache = new ConcurrentHashMap<>();
+    public static Map<String, Object[]> breakCache = new ConcurrentHashMap<>();
+    public static Map<String, Object[]> interactCache = new ConcurrentHashMap<>();
+    public static Map<String, Object[]> entityCache = new ConcurrentHashMap<>();
+    public static ConcurrentHashMap<String, Object[]> pistonCache = new ConcurrentHashMap<>();
+    public static ConcurrentHashMap<String, Object[]> spreadCache = new ConcurrentHashMap<>();
+    public static ConcurrentHashMap<String, int[]> containerDuplicateCache = new ConcurrentHashMap<>();
+    public static ConcurrentHashMap<String, int[]> flowDuplicateCache = new ConcurrentHashMap<>();
+    public static ConcurrentHashMap<String, int[]> bonemealDuplicateCache = new ConcurrentHashMap<>();
+    public static ConcurrentHashMap<String, int[]> entityKillDuplicateCache = new ConcurrentHashMap<>();
+    public static ConcurrentHashMap<String, Object[]> redstoneCache = new ConcurrentHashMap<>();
+    public static ConcurrentHashMap<String, Object[]> fallingBlockSpawnCache = new ConcurrentHashMap<>();
+    private static final Map<String, Object[]> blockSources = new ConcurrentHashMap<>();
+    private static final Object LOCK = new Object();
+    private static volatile Thread thread;
+    private static volatile CacheHandler activeHandler;
+    private volatile boolean cancelled;
+
+    public static void startThread() {
+        synchronized (LOCK) {
+            Thread existing = thread;
+            CacheHandler existingHandler = activeHandler;
+            if (existing == null || !existing.isAlive() || existingHandler == null || existingHandler.cancelled) {
+                CacheHandler handler = new CacheHandler();
+                Thread cacheThread = new Thread(handler, "CoreProtect-Cache");
+                cacheThread.setDaemon(true);
+                activeHandler = handler;
+                thread = cacheThread;
+                cacheThread.start();
+            }
+        }
+    }
+
+    public static void stopThread(long timeoutMillis) {
+        Thread cacheThread;
+        CacheHandler handler;
+        synchronized (LOCK) {
+            cacheThread = thread;
+            handler = activeHandler;
+            thread = null;
+            activeHandler = null;
+        }
+
+        clearBlockSources();
+        if (handler != null) {
+            handler.cancelled = true;
+        }
+
+        if (cacheThread != null) {
+            cacheThread.interrupt();
+            long boundedTimeout = Math.max(0L, timeoutMillis);
+            if (boundedTimeout != 0L) {
+                boolean callerInterrupted = Thread.interrupted();
+
+                try {
+                    long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(boundedTimeout);
+
+                    while (cacheThread.isAlive()) {
+                        long remainingNanos = deadlineNanos - System.nanoTime();
+                        if (remainingNanos <= 0L) {
+                            break;
+                        }
+
+                        long millis = TimeUnit.NANOSECONDS.toMillis(remainingNanos);
+                        int nanos = (int)(remainingNanos - TimeUnit.MILLISECONDS.toNanos(millis));
+
+                        try {
+                            if (millis > 0L || nanos > 0) {
+                                cacheThread.join(millis, nanos);
+                            }
+                        } catch (InterruptedException e) {
+                            callerInterrupted = true;
+                            if (cacheThread.isAlive()) {
+                                cacheThread.interrupt();
+                            }
+                        }
+                    }
+                } finally {
+                    if (callerInterrupted) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+            }
+        }
+    }
+
+    public static String locationKey(Location location) {
+        return location != null && location.getWorld() != null
+            ? locationKey(location.getWorld(), location.getBlockX(), location.getBlockY(), location.getBlockZ())
+            : "";
+    }
+
+    public static String locationKey(World world, int x, int y, int z) {
+        return world.getUID() + ":" + x + ":" + y + ":" + z;
+    }
+
+    public static void recordBlockSource(World world, int x, int y, int z, String actor, Material material) {
+        blockSources.put(locationKey(world, x, y, z), new Object[]{System.currentTimeMillis(), actor, material});
+    }
+
+    public static Object[] getBlockSource(World world, int x, int y, int z) {
+        if (world == null) {
+            return null;
+        }
+
+        Object[] source = blockSources.get(locationKey(world, x, y, z));
+        if (source != null) {
+            return source;
+        }
+
+        String worldName = world.getName();
+        Integer worldId = worldName == null ? null : ConfigHandler.worlds.get(worldName);
+        return worldId == null ? null : lookupCache.get(x + "." + y + "." + z + "." + worldId);
+    }
+
+    public static String getBlockSourceActor(World world, int x, int y, int z) {
+        Object[] source = getBlockSource(world, x, y, z);
+        return source != null && source[1] instanceof String ? (String)source[1] : "";
+    }
+
+    public static void clearBlockSources() {
+        blockSources.clear();
+    }
+
+    public static boolean shouldSuppressRepeat(ConcurrentHashMap<String, int[]> cache, String cacheId, int threshold, int resetWindowSeconds) {
+        if (cache != null && cacheId != null && !cacheId.isEmpty() && threshold > 0) {
+            int timestamp = (int)(System.currentTimeMillis() / 1000L);
+            boolean[] suppress = new boolean[1];
+            cache.compute(cacheId, (key, value) -> {
+                if (value == null) {
+                    suppress[0] = false;
+                    return new int[]{timestamp, 1};
+                }
+
+                int previousTime = value[0];
+                int previousCount = value[1];
+                int count = timestamp - previousTime <= resetWindowSeconds ? previousCount + 1 : 1;
+                if (count > threshold + 1) {
+                    count = threshold + 1;
+                }
+
+                value[0] = timestamp;
+                value[1] = count;
+                suppress[0] = count > threshold;
+                return (int[])value;
+            });
+            return suppress[0];
+        } else {
+            return false;
+        }
+    }
+
+    @Override
+    public void run() {
+        try {
+            while (ConfigHandler.serverRunning && !this.cancelled && !Thread.currentThread().isInterrupted()) {
+                try {
+                    for (int id = 0; id < 15; id++) {
+                        Thread.sleep(1000L);
+                        if (!ConfigHandler.serverRunning || this.cancelled || Thread.currentThread().isInterrupted()) {
+                            return;
+                        }
+
+                        if (id == 8) {
+                            this.cleanupDispenserCache();
+                            cleanupPopulatedChunks();
+                            cleanupHopperCaches();
+                            cleanupThrottleCaches();
+                            long now = System.currentTimeMillis();
+                            PlayerDropItemListener.clearExpiredAttributions(now);
+                            PlayerInteractListener.clearExpiredInspectorEvents(now);
+                            BlockExplodeListener.clearExpiredRespawnAnchorInteractions(now);
+                            BlockFadeListener.clearExpiredBrittleIceCache(now);
+                        } else if (id >= 9 && id <= 12) {
+                            int scanTime;
+                            ConcurrentHashMap<String, int[]> duplicateCache;
+                            switch (id) {
+                                case 9:
+                                    duplicateCache = containerDuplicateCache;
+                                    scanTime = 1800;
+                                    break;
+                                case 10:
+                                    duplicateCache = flowDuplicateCache;
+                                    scanTime = 900;
+                                    break;
+                                case 11:
+                                    duplicateCache = bonemealDuplicateCache;
+                                    scanTime = 900;
+                                    break;
+                                default:
+                                    duplicateCache = entityKillDuplicateCache;
+                                    scanTime = 900;
+                            }
+
+                            cleanupDuplicateCache(duplicateCache, scanTime);
+                        } else {
+                            int scanTime = 30;
+                            Map cache = lookupCache;
+                            switch (id) {
+                                case 1:
+                                    cache = breakCache;
+                                    break;
+                                case 2:
+                                    cache = pistonCache;
+                                    break;
+                                case 3:
+                                    cache = spreadCache;
+                                    scanTime = 1800;
+                                    break;
+                                case 4:
+                                    cache = interactCache;
+                                    scanTime = 5;
+                                    break;
+                                case 5:
+                                    cache = redstoneCache;
+                                    scanTime = 1;
+                                    break;
+                                case 6:
+                                    cache = entityCache;
+                                    scanTime = 3600;
+                                    break;
+                                case 7:
+                                    cache = ConfigHandler.entityBlockMapper;
+                                    scanTime = 60;
+                                case 8:
+                                case 9:
+                                case 10:
+                                case 11:
+                                case 12:
+                                default:
+                                    break;
+                                case 13:
+                                    cache = fallingBlockSpawnCache;
+                                    scanTime = 30;
+                                    break;
+                                case 14:
+                                    cache = blockSources;
+                            }
+
+                            long timestamp = System.currentTimeMillis() / 1000L - scanTime;
+                            cache.values().removeIf(value -> {
+                                try {
+                                    Object[] data = (Object[])value;
+                                    long time = data[0] instanceof Long ? (Long)data[0] / 1000L : ((Integer)data[0]).intValue();
+                                    return time < timestamp;
+                                } catch (Exception e) {
+                                    return true;
+                                }
+                            });
+                        }
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                } catch (Exception e) {
+                    ErrorReporter.report(e);
+                }
+            }
+        } finally {
+            synchronized (LOCK) {
+                if (thread == Thread.currentThread()) {
+                    thread = null;
+                    activeHandler = null;
+                }
+            }
+        }
+    }
+
+    public static void cleanupDuplicateCache(ConcurrentHashMap<String, int[]> cache, int scanTimeSeconds) {
+        if (cache != null) {
+            int timestamp = (int)(System.currentTimeMillis() / 1000L) - scanTimeSeconds;
+            cache.forEach((key, value) -> {
+                if (isDuplicateExpired(value, timestamp)) {
+                    cache.computeIfPresent(key, (currentKey, currentValue) -> (int[])(isDuplicateExpired(currentValue, timestamp) ? null : currentValue));
+                }
+            });
+        }
+    }
+
+    private static boolean isDuplicateExpired(int[] value, int cutoff) {
+        return value.length == 0 || value[0] < cutoff;
+    }
+
+    public static void cleanupPopulatedChunks() {
+        long expired = System.currentTimeMillis() / 1000L - 240L;
+
+        for (UUID worldId : ConfigHandler.populatedChunks.keySet()) {
+            ConfigHandler.populatedChunks.computeIfPresent(worldId, (key, chunks) -> {
+                chunks.values().removeIf(populatedAt -> populatedAt == null || populatedAt < expired);
+                return chunks.isEmpty() ? null : chunks;
+            });
+        }
+    }
+
+    public static void cleanupHopperCaches() {
+        long currentTime = System.currentTimeMillis();
+        evictExpiredHopperMap(ConfigHandler.hopperSuccess, currentTime);
+        evictExpiredHopperMap(ConfigHandler.hopperAbort, currentTime);
+    }
+
+    private static void evictExpiredHopperMap(ConcurrentHashMap<String, Object[]> map, long currentTime) {
+        map.values().removeIf(data -> data != null && data.length >= 3 && data[2] instanceof Long ? currentTime - (Long)data[2] > 60000L : true);
+    }
+
+    public static void cleanupThrottleCaches() {
+        long idleThresholdNanos = TimeUnit.MILLISECONDS.toNanos(60000L);
+        CommandThrottle.pruneExpired(idleThresholdNanos);
+    }
+
+    private void cleanupDispenserCache() {
+        try {
+            long currentTime = System.currentTimeMillis();
+            long expiryTime = 5000L;
+            Iterator<Entry<String, ConcurrentHashMap<String, Long>>> locationIterator = ConfigHandler.dispenserNoChange.entrySet().iterator();
+
+            while (locationIterator.hasNext()) {
+                Entry<String, ConcurrentHashMap<String, Long>> locationEntry = locationIterator.next();
+                ConcurrentHashMap<String, Long> eventMap = locationEntry.getValue();
+                if (eventMap.isEmpty()) {
+                    locationIterator.remove();
+                } else {
+                    Iterator<Entry<String, Long>> eventIterator = eventMap.entrySet().iterator();
+
+                    while (eventIterator.hasNext()) {
+                        Entry<String, Long> eventEntry = eventIterator.next();
+                        if (currentTime - eventEntry.getValue() > expiryTime) {
+                            eventIterator.remove();
+                        }
+                    }
+
+                    if (eventMap.isEmpty()) {
+                        locationIterator.remove();
+                    }
+                }
+            }
+
+            Iterator<Entry<String, Object[]>> pendingIterator = ConfigHandler.dispenserPending.entrySet().iterator();
+
+            while (pendingIterator.hasNext()) {
+                Entry<String, Object[]> entry = pendingIterator.next();
+                Object[] data = entry.getValue();
+                if (data != null && data.length > 1) {
+                    long timestamp = (Long)data[1];
+                    if (currentTime - timestamp > expiryTime) {
+                        pendingIterator.remove();
+                    }
+                }
+            }
+        } catch (Exception e) {
+            ErrorReporter.report(e);
+        }
+    }
+}

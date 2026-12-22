@@ -1,0 +1,18 @@
+package net.coreprotect.listener.player;
+
+import net.coreprotect.config.Config;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerTakeLecternBookEvent;
+
+public final class PlayerTakeLecternBookListener implements Listener {
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onPlayerTakeLecternBook(PlayerTakeLecternBookEvent event) {
+        Player player = event.getPlayer();
+        if (Config.getConfig(player.getWorld()).CONTAINER_TRANSACTIONS) {
+            InventoryChangeListener.inventoryTransaction(player.getName(), event.getLectern().getLocation(), null);
+        }
+    }
+}

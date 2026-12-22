@@ -1,0 +1,238 @@
+package net.coreprotect.paper;
+
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import net.coreprotect.bukkit.BukkitAdapter;
+import net.coreprotect.config.ConfigHandler;
+import net.coreprotect.utility.AdapterRegistry;
+import net.coreprotect.utility.MinecraftVersion;
+import net.coreprotect.utility.SkullProfileUtils;
+import org.bukkit.Bukkit;
+import org.bukkit.Location;
+import org.bukkit.OfflinePlayer;
+import org.bukkit.Server;
+import org.bukkit.World;
+import org.bukkit.block.Block;
+import org.bukkit.block.BlockState;
+import org.bukkit.block.Sign;
+import org.bukkit.block.Skull;
+import org.bukkit.block.data.BlockData;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.Firework;
+import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.Player;
+import org.bukkit.entity.Villager;
+import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.InventoryHolder;
+import org.bukkit.inventory.MerchantRecipe;
+import org.bukkit.plugin.Plugin;
+
+public class PaperAdapter implements PaperInterface {
+    public static PaperInterface ADAPTER;
+    public static final int PAPER_UNAVAILABLE = 0;
+    public static final int PAPER_V1_13 = 13;
+    public static final int PAPER_V1_14 = 14;
+    public static final int PAPER_V1_15 = 15;
+    public static final int PAPER_V1_16 = 16;
+    public static final int PAPER_V1_17 = 17;
+    public static final int PAPER_V1_18 = 18;
+    public static final int PAPER_V1_19 = 19;
+    public static final int PAPER_V1_20 = 20;
+    public static final int PAPER_V1_21 = 21;
+    public static final int PAPER_V1_21_5 = 21005;
+    public static final int PAPER_V1_21_7 = 21007;
+    public static final int PAPER_V1_21_11 = 21011;
+    public static final int PAPER_V26_0 = 260000;
+    public static final int PAPER_V26_1 = 260100;
+    public static final int PAPER_V26_2 = 260200;
+    public static final int PAPER_V26_3 = 260300;
+    public static final int PAPER_V26_4 = 260400;
+
+    public static void loadAdapter() {
+        ADAPTER = resolveAdapter(ConfigHandler.isPaper, ConfigHandler.SERVER_VERSION);
+    }
+
+    static PaperInterface resolveAdapter(boolean paper, int paperVersion) {
+        return paper && paperVersion != 0 ? PaperAdapter.Registry.ADAPTERS.resolve(paperVersion) : new PaperAdapter();
+    }
+
+    @Override
+    public InventoryHolder getHolder(Inventory holder, boolean useSnapshot) {
+        return holder.getHolder();
+    }
+
+    @Override
+    public BlockState getBlockState(Block block, boolean useSnapshot) {
+        return block.getState();
+    }
+
+    @Override
+    public LivingEntity getFireworkRider(Firework firework) {
+        return BukkitAdapter.ADAPTER.getFireworkRider(firework);
+    }
+
+    @Override
+    public boolean isStopping(Server server) {
+        return false;
+    }
+
+    @Override
+    public double getAverageTickTime(Server server) {
+        return -1.0;
+    }
+
+    @Override
+    public boolean isCopperGolemInteracting(Entity entity) {
+        return false;
+    }
+
+    @Override
+    public String getLine(Sign sign, int line) {
+        return BukkitAdapter.ADAPTER.getLine(sign, line);
+    }
+
+    @Override
+    public Boolean getSignInteractionSide(Sign sign, Player player) {
+        return BukkitAdapter.ADAPTER.getSignInteractionSide(sign, player);
+    }
+
+    @Override
+    public boolean isAttached(Block block, Block scanBlock, BlockData blockData, int scanMin) {
+        return true;
+    }
+
+    @Override
+    public boolean isReplaceable(Block block) {
+        return BukkitAdapter.ADAPTER != null ? BukkitAdapter.ADAPTER.isReplaceable(block) : BukkitAdapter.isBasicReplaceable(block);
+    }
+
+    @Override
+    public CompletableFuture<Boolean> teleportAsync(Entity entity, Location location) {
+        return CompletableFuture.completedFuture(entity.teleport(location));
+    }
+
+    @Override
+    public void prefetchChunk(World world, int chunkX, int chunkZ) {
+    }
+
+    @Override
+    public boolean isOwnedByCurrentRegion(Entity entity) {
+        return true;
+    }
+
+    @Override
+    public boolean isOwnedByCurrentRegion(World world, int chunkX, int chunkZ) {
+        return true;
+    }
+
+    @Override
+    public boolean executeEntityTask(Plugin plugin, Entity entity, Runnable task, Runnable retiredTask) {
+        return false;
+    }
+
+    @Override
+    public boolean executeEntityTask(Plugin plugin, Entity entity, Runnable task, Runnable retiredTask, long delayTicks) {
+        return false;
+    }
+
+    @Override
+    public void scheduleSyncDelayedTask(Plugin plugin, Runnable task, Runnable retiredTask, Object regionData, long delayTicks) {
+    }
+
+    @Override
+    public Object scheduleSyncRepeatingTask(Plugin plugin, Runnable task, Object regionData, long delayTicks, long periodTicks) {
+        return null;
+    }
+
+    @Override
+    public void scheduleAsyncDelayedTask(Plugin plugin, Runnable task, long delayTicks) {
+    }
+
+    @Override
+    public boolean cancelScheduledTask(Object task) {
+        return false;
+    }
+
+    @Override
+    public boolean getEntityMeta(LivingEntity entity, List<Object> info) {
+        return false;
+    }
+
+    @Override
+    public boolean setEntityMeta(Entity entity, Object value, int count) {
+        return false;
+    }
+
+    @Override
+    public String getSkullOwner(Skull skull) {
+        String owner = BukkitAdapter.ADAPTER == null ? null : BukkitAdapter.ADAPTER.getSkullProfileOwner(skull);
+        if (owner != null) {
+            return owner;
+        }
+
+        OfflinePlayer player = skull.getOwningPlayer();
+        return player != null && player.getUniqueId() != null ? player.getUniqueId().toString() : null;
+    }
+
+    @Override
+    public void setSkullOwner(Skull skull, String owner) {
+        UUID uuid = SkullProfileUtils.parseOwnerUuid(owner);
+        if (uuid != null) {
+            skull.setOwningPlayer(Bukkit.getOfflinePlayer(uuid));
+        } else if (BukkitAdapter.ADAPTER != null && SkullProfileUtils.isOwnerName(owner)) {
+            BukkitAdapter.ADAPTER.setSkullProfileOwner(skull, owner);
+        }
+    }
+
+    @Override
+    public String getSkullSkin(Skull skull) {
+        return BukkitAdapter.ADAPTER == null ? null : BukkitAdapter.ADAPTER.getSkullSkin(skull);
+    }
+
+    @Override
+    public void setSkullSkin(Skull skull, String skin) {
+        if (BukkitAdapter.ADAPTER != null) {
+            BukkitAdapter.ADAPTER.setSkullSkin(skull, skin);
+        }
+    }
+
+    @Override
+    public List<Object> getVillagerReputations(Villager villager) {
+        return List.of();
+    }
+
+    @Override
+    public boolean setVillagerReputations(Villager villager, List<?> reputations) {
+        return false;
+    }
+
+    @Override
+    public Object getVillagerRestocksToday(Villager villager) {
+        return null;
+    }
+
+    @Override
+    public void setVillagerRestocksToday(Villager villager, Object value) {
+    }
+
+    @Override
+    public void addMerchantRecipeMeta(MerchantRecipe recipe, List<Object> recipeData) {
+    }
+
+    @Override
+    public void setMerchantRecipeMeta(MerchantRecipe recipe, List<?> recipeData) {
+    }
+
+    private static final class Registry {
+        private static final AdapterRegistry<PaperInterface> ADAPTERS = AdapterRegistry.<PaperInterface>builder(PaperHandler::new)
+            .register(MinecraftVersion.of(26, 2), Paper_v26_2::new)
+            .register(MinecraftVersion.of(26, 1), Paper_v26_1::new)
+            .register(MinecraftVersion.of(26, 0), Paper_v26_0::new)
+            .register(MinecraftVersion.of(1, 21, 7), Paper_v1_21_7::new)
+            .register(MinecraftVersion.of(1, 20), Paper_v1_20::new)
+            .register(MinecraftVersion.of(1, 19), Paper_v1_19::new)
+            .register(MinecraftVersion.of(1, 17), Paper_v1_17::new)
+            .build();
+    }
+}

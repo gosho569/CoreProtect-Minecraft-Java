@@ -1,0 +1,82 @@
+package net.coreprotect.database.clickhouse;
+
+import java.util.Objects;
+import java.util.UUID;
+
+public final class ClickHouseBatchIdentity {
+    private static final String TOKEN_VERSION = "coreprotect-v3";
+    private final UUID datasetId;
+    private final UUID producerId;
+    private final long batchSequence;
+    private final UUID batchId;
+
+    public ClickHouseBatchIdentity(UUID datasetId, UUID producerId, long batchSequence, UUID batchId) {
+        this.datasetId = Objects.requireNonNull(datasetId, "datasetId");
+        this.producerId = Objects.requireNonNull(producerId, "producerId");
+        if (batchSequence < 1L) {
+            throw new IllegalArgumentException("Batch sequence must be positive");
+        }
+
+        this.batchSequence = batchSequence;
+        this.batchId = Objects.requireNonNull(batchId, "batchId");
+    }
+
+    public ClickHouseBatchIdentity(UUID datasetId, long batchSequence, UUID batchId) {
+        this(datasetId, ClickHouseStorageIdentity.producerIdFor(Objects.requireNonNull(datasetId, "datasetId")), batchSequence, batchId);
+    }
+
+    public static ClickHouseBatchIdentity create(UUID datasetId, UUID producerId, long batchSequence) {
+        return new ClickHouseBatchIdentity(datasetId, producerId, batchSequence, UUID.randomUUID());
+    }
+
+    public static ClickHouseBatchIdentity create(UUID datasetId, long batchSequence) {
+        return create(datasetId, ClickHouseStorageIdentity.producerIdFor(Objects.requireNonNull(datasetId, "datasetId")), batchSequence);
+    }
+
+    public UUID getDatasetId() {
+        return this.datasetId;
+    }
+
+    public UUID getProducerId() {
+        return this.producerId;
+    }
+
+    public long getBatchSequence() {
+        return this.batchSequence;
+    }
+
+    public UUID getBatchId() {
+        return this.batchId;
+    }
+
+    public String getDeduplicationToken() {
+        return "coreprotect-v3:" + this.datasetId + ":" + this.producerId + ":" + this.batchSequence + ":" + this.batchId;
+    }
+
+    @Override
+    public boolean equals(Object object) {
+        if (this == object) {
+            return true;
+        }
+
+        if (!(object instanceof ClickHouseBatchIdentity)) {
+            return false;
+        }
+
+        ClickHouseBatchIdentity identity = (ClickHouseBatchIdentity)object;
+        return this.batchSequence == identity.batchSequence
+            && this.datasetId.equals(identity.datasetId)
+            && this.producerId.equals(identity.producerId)
+            && this.batchId.equals(identity.batchId);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(this.datasetId, this.producerId, this.batchSequence, this.batchId);
+    }
+
+    @Override
+    public String toString() {
+        return this.getDeduplicationToken();
+    }
+}
